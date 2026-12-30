@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>结构化产品计算器</title>
+<style>
+  body { font-family: -apple-system, sans-serif; background: #f5f5f7; margin: 0; padding: 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  h2 { font-size: 16px; margin: 0 0 12px; color: #333; }
+  label { display: block; font-size: 13px; color: #666; margin-bottom: 4px; }
+  input, select { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 12px; background: #fff; }
+  button { width: 100%; padding: 12px; font-size: 16px; background: #007aff; color: #fff; border: none; border-radius: 8px; margin-bottom: 8px; }
+  button.secondary { background: #e5e5ea; color: #333; }
+  .stage-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .stage-row input { margin-bottom: 0; }
+  .result { font-size: 15px; line-height: 1.9; }
+  .result span { font-weight: 600; color: #007aff; }
+  .note { font-size: 12px; color: #999; margin-top: 8px; }
+  .hidden { display: none; }
+  .inline { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .inline input[type=checkbox] { width: auto; margin: 0; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h2>产品结构</h2>
+  <select id="productType" onchange="switchProduct()">
+    <option value="snowball">雪球 / 早利</option>
+    <option value="phoenix">凤凰 DCN</option>
+  </select>
+</div>
+
+<!-- ================= 雪球/早利 ================= -->
+<div id="snowballPanel">
+  <div class="card">
+    <h2>基础参数</h2>
+    <label>初始指数价格</label>
+    <input id="spot" type="number" value="100" step="0.01">
+    <label>持有月数（止盈/到期月）</label>
+    <input id="months" type="number" value="6" step="1">
+    <label>敲入比例（%）</label>
+    <input id="ki" type="number" value="64" step="0.01">
+    <label>敲出观察起始月</label>
+    <input id="koStartMonth" type="number" value="3" step="1">
+
+    <div class="inline">
+      <input type="checkbox" id="stepDown" onchange="toggleStepDown()">
+      <label style="margin:0">逐步降敲</label>
+    </div>
+
+    <div id="fixedKoBox">
+      <label>敲出比例（%）</label>
+      <input id="ko" type="number" value="102" step="0.01">
+    </div>
+
+    <div id="stepDownBox" class="hidden">
+      <label>降敲阶段（每段填：月数 + 敲出比例%）</label>
+      <div id="koStageList"></div>
+      <button class="secondary" onclick="addKoStage()">+ 添加降敲阶段</button>
+      <button class="secondary" onclick="toggleAutoGen(this)">显示自动生成</button>
+
+      <div id="autoGenBox" class="card hidden" style="margin-top:12px;background:#f9f9fb">
+        <label>自动生成：起始敲出比例（%）</label>
+        <input id="autoStart" type="number" value="102" step="0.01">
+        <label>分段递减（格式：0.5x3, 1x3；单数字如 0.5 表示每月固定降0.5%）</label>
+        <input id="autoStep" type="text" value="0.5">
+        <label>总月数（含起敲前月份或观察月数，按需填）</label>
+        <input id="autoMonths" type="number" value="33" step="1">
+        <button class="secondary" onclick="autoGenerateKo()">自动生成降敲阶段</button>
+      </div>
+    </div>
+
+    <label>票息模式</label>
+    <select id="mode" onchange="toggleMode()">
+      <option value="single">单一票息</option>
+      <option value="early">早利（按敲出阶段一刀切）</option>
+      <option value="stage">阶段累加票息</option>
+    </select>
+
+    <div id="singleBox">
+      <label>年票息利率（%）</label>
+      <input id="couponSingle" type="number" value="16" step="0.01">
+    </div>
+
+    <div id="earlyBox" class="hidden">
+      <label>早利阶段（每段填：起止月或月数 + 年化利率%）</label>
+      <div class="note" style="margin-top:-6px;margin-bottom:8px;">
+        按“敲出月落在哪个阶段”取该阶段年化 × 持有月数/12。例如第3-18月 29%，第19-36月 4%。
+      </div>
+      <div id="earlyList"></div>
+      <button class="secondary" onclick="addEarlyStage()">+ 添加早利阶段</button>
+    </div>
+
+    <div id="stageBox" class="hidden">
+      <label>阶段累加（每段填：月数 + 年化利率%）</label>
+      <div id="stageList"></div>
+      <button class="secondary" onclick="addStage()">+ 添加票息阶段</button>
+    </div>
+
+    <button onclick="calcSnowball()">计算</button>
+  </div>
+
+  <div class="card">
+    <h2>结果</h2>
+    <div class="result" id="snowballOut">点击「计算」查看结果</div>
+    <div class="note">票息为收益率（%）。敲出价取持有月数对应敲出比例；敲入价 = 初始价 × 敲入比例。</div>
+  </div>
+</div>
+
+<!-- ================= 凤凰 DCN ================= -->
+<div id="phoenixPanel" class="hidden">
+  <div class="card">
+    <h2>凤凰基础参数</h2>
+    <label>初始指数价格</label>
+    <input id="pSpot" type="number" value="100" step="0.01">
+    <label>总期限（月）</label>
+    <input id="pTotalMonths" type="number" value="36" step="1">
+    <label>敲入/保护比例（%，仅期末观察）</label>
+    <input id="pKi" type="number" value="65" step="0.01">
+    <label>派息界限比例（%）</label>
+    <input id="pCouponBarrier" type="number" value="80" step="0.01">
+
+    <label>派息频率</label>
+    <select id="pFreq" onchange="togglePhoenixFreqHint()">
+      <option value="1">每月</option>
+      <option value="3">每季（3个月）</option>
+      <option value="6">每半年（6个月）</option>
+      <option value="12">每年（12个月）</option>
+    </select>
+    <div class="note" id="pFreqHint" style="margin-top:-6px;margin-bottom:12px;">填每个派息周期的绝对票息率，例如月派息填月率，季派息填季率。</div>
+
+    <label>每期派息率（%）</label>
+    <input id="pPeriodRate" type="number" value="0.8473" step="0.0001">
+    <label>派息观察起始月</label>
+    <input id="pCouponStart" type="number" value="1" step="1">
+    <label>止盈观察起始月</label>
+    <input id="pKoStart" type="number" value="3" step="1">
+    <label>止盈起始比例（%）</label>
+    <input id="pKoStartRatio" type="number" value="101" step="0.01">
+    <label>每月递减（%）</label>
+    <input id="pKoStep" type="number" value="0.5" step="0.01">
+
+    <div class="inline">
+      <input type="checkbox" id="pFinalDrop" onchange="togglePhoenixFinalDrop()">
+      <label style="margin:0">末期止盈线跳降</label>
+    </div>
+    <div id="pFinalDropBox" class="hidden">
+      <label>末期止盈比例（%，最后一个观察日强制使用）</label>
+      <input id="pKoLastRatio" type="number" value="65" step="0.01">
+    </div>
+
+    <div class="inline">
+      <input type="checkbox" id="pAccumulate">
+      <label style="margin:0">未达标票息累计补发</label>
+    </div>
+
+    <h2 style="margin-top:16px">情景假设</h2>
+    <label>达标期数（含止盈期）</label>
+    <input id="pHitPeriods" type="number" value="6" step="1">
+    <label>止盈月（第几个月止盈）</label>
+    <input id="pKoMonth" type="number" value="6" step="1">
+
+    <button onclick="calcPhoenix()">计算</button>
+  </div>
+
+  <div class="card">
+    <h2>结果</h2>
+    <div class="result" id="phoenixOut">点击「计算」查看结果</div>
+    <div class="note">止盈价取第止盈月对应止盈比例；勾选末期跳降时，最后一个观察日强制使用末期比例。敲入仅期末观察。</div>
+  </div>
+</div>
+
+<script>
+let stages = [{ months: 6, rate: 16 }, { months: 6, rate: 5 }];
+let earlyStages = [
+  { start: 3, end: 18, rate: 29 },
+  { start: 19, end: 36, rate: 4 }
+];
+let koStages = [{ months: 1, ko: 102 }];
+
+function renderStages() {
+  const box = document.getElementById('stageList');
+  box.innerHTML = '';
+  stages.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'stage-row';
+    row.innerHTML = `
+      <input type="number" placeholder="月数" value="${s.months}" onchange="stages[${i}].months=parseFloat(this.value)">
+      <input type="number" placeholder="年化%" value="${s.rate}" onchange="stages[${i}].rate=parseFloat(this.value)">
+    `;
+    box.appendChild(row);
+  });
+}
+
+function addStage() {
+  stages.push({ months: 6, rate: 5 });
+  renderStages();
+}
+
+function renderEarlyStages() {
+  const box = document.getElementById('earlyList');
+  box.innerHTML = '';
+  earlyStages.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'stage-row';
+    row.innerHTML = `
+      <input type="number" placeholder="起始月" value="${s.start}" onchange="earlyStages[${i}].start=parseInt(this.value)">
+      <input type="number" placeholder="结束月" value="${s.end}" onchange="earlyStages[${i}].end=parseInt(this.value)">
+      <input type="number" placeholder="年化%" value="${s.rate}" onchange="earlyStages[${i}].rate=parseFloat(this.value)">
+    `;
+    box.appendChild(row);
+  });
+}
+
+function addEarlyStage() {
+  const last = earlyStages[earlyStages.length - 1];
+  earlyStages.push({ start: last ? last.end + 1 : 1, end: last ? last.end + 6 : 6, rate: 5 });
+  renderEarlyStages();
+}
+
+function renderKoStages() {
+  const box = document.getElementById('koStageList');
+  box.innerHTML = '';
+  koStages.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'stage-row';
+    row.innerHTML = `
+      <input type="number" placeholder="月数" value="${s.months}" onchange="koStages[${i}].months=parseFloat(this.value)">
+      <input type="number" placeholder="敲出%" value="${s.ko}" onchange="koStages[${i}].ko=parseFloat(this.value)">
+    `;
+    box.appendChild(row);
+  });
+}
+
+function addKoStage() {
+  const last = koStages[koStages.length - 1];
+  koStages.push({ months: 1, ko: last ? last.ko - 0.5 : 100 });
+  renderKoStages();
+}
+
+function toggleAutoGen(btn) {
+  const box = document.getElementById('autoGenBox');
+  const hidden = box.classList.toggle('hidden');
+  btn.textContent = hidden ? '显示自动生成' : '隐藏自动生成';
+}
+
+function autoGenerateKo() {
+  const start = parseFloat(document.getElementById('autoStart').value);
+  const stepStr = document.getElementById('autoStep').value.trim();
+  const total = parseInt(document.getElementById('autoMonths').value);
+  if (isNaN(start) || !stepStr || isNaN(total) || total <= 0) {
+    alert('请填写有效的起始比例、分段步长和总月数');
+    return;
+  }
+
+  let steps = [];
+  if (/[,，xX*×]/.test(stepStr)) {
+    const segments = stepStr.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    for (const seg of segments) {
+      const m = seg.match(/^([\d.]+)\s*[xX*×]\s*(\d+)$/);
+      if (!m) { alert('分段步长格式不对，示例：0.5x3, 1x3'); return; }
+      const stepVal = parseFloat(m[1]);
+      const count = parseInt(m[2]);
+      for (let i = 0; i < count; i++) steps.push(stepVal);
+    }
+  } else {
+    const stepVal = parseFloat(stepStr);
+    if (isNaN(stepVal)) { alert('请填写有效的递减幅度'); return; }
+    for (let i = 0; i < total; i++) steps.push(stepVal);
+  }
+
+  koStages = [];
+  let current = start;
+  for (let i = 0; i < total; i++) {
+    koStages.push({ months: 1, ko: current });
+    current -= steps[i] !== undefined ? steps[i] : (steps[steps.length - 1] || 0);
+  }
+  renderKoStages();
+}
+
+function toggleStepDown() {
+  const on = document.getElementById('stepDown').checked;
+  document.getElementById('fixedKoBox').classList.toggle('hidden', on);
+  document.getElementById('stepDownBox').classList.toggle('hidden', !on);
+}
+
+function toggleMode() {
+  const mode = document.getElementById('mode').value;
+  document.getElementById('singleBox').classList.toggle('hidden', mode !== 'single');
+  document.getElementById('earlyBox').classList.toggle('hidden', mode !== 'early');
+  document.getElementById('stageBox').classList.toggle('hidden', mode !== 'stage');
+}
+
+function switchProduct() {
+  const type = document.getElementById('productType').value;
+  document.getElementById('snowballPanel').classList.toggle('hidden', type !== 'snowball');
+  document.getElementById('phoenixPanel').classList.toggle('hidden', type !== 'phoenix');
+}
+
+function togglePhoenixFreqHint() {
+  const freq = parseInt(document.getElementById('pFreq').value);
+  const hint = document.getElementById('pFreqHint');
+  if (freq === 1) hint.textContent = '填每月绝对票息率，例如月率 0.8473%。';
+  else if (freq === 3) hint.textContent = '填每季绝对票息率，例如季率 2.5%。';
+  else if (freq === 6) hint.textContent = '填每半年绝对票息率，例如半年率 5%。';
+  else hint.textContent = '填每年绝对票息率，例如年率 10%。';
+}
+
+function togglePhoenixFinalDrop() {
+  const on = document.getElementById('pFinalDrop').checked;
+  document.getElementById('pFinalDropBox').classList.toggle('hidden', !on);
+}
+
+function calcSnowball() {
+  const spot = parseFloat(document.getElementById('spot').value);
+  const months = parseFloat(document.getElementById('months').value);
+  const ki = parseFloat(document.getElementById('ki').value);
+  const koStartMonth = parseInt(document.getElementById('koStartMonth').value);
+  const mode = document.getElementById('mode').value;
+  const stepDown = document.getElementById('stepDown').checked;
+
+  if ([spot, months, ki, koStartMonth].some(isNaN)) {
+    document.getElementById('snowballOut').innerHTML = '请填写完整基础参数';
+    return;
+  }
+  if (months < koStartMonth) {
+    document.getElementById('snowballOut').innerHTML = `持有月数（${months}）不能早于敲出观察起始月（第 ${koStartMonth} 个月）`;
+    return;
+  }
+
+  const kiPrice = spot * ki / 100;
+  let koHtml = '';
+
+  if (!stepDown) {
+    const ko = parseFloat(document.getElementById('ko').value);
+    if (isNaN(ko)) { document.getElementById('snowballOut').innerHTML = '请填写敲出比例'; return; }
+    koHtml = `敲出价格：<span>${(spot * ko / 100).toFixed(2)}</span>（比例 ${ko}%）<br>`;
+  } else {
+    // 降敲序列从 koStartMonth 开始按 1 个月/段顺序取；如果阶段月数总和不等于持有月数，按累计月数定位
+    let remain = months;
+    let hit = null;
+    for (const s of koStages) {
+      if (remain <= s.months) { hit = s; break; }
+      remain -= s.months;
+    }
+    if (!hit) hit = koStages[koStages.length - 1];
+    const price = spot * hit.ko / 100;
+    koHtml = `敲出价格：<span>${price.toFixed(2)}</span>（第 ${months} 个月比例 ${hit.ko}%）<br>`;
+  }
+
+  let couponRate = 0;
+  let detail = '';
+
+  if (mode === 'single') {
+    const rate = parseFloat(document.getElementById('couponSingle').value);
+    if (isNaN(rate)) { document.getElementById('snowballOut').innerHTML = '请填写年票息利率'; return; }
+    couponRate = rate * (months / 12);
+    detail = `年化 ${rate}% × ${months}/12`;
+  } else if (mode === 'early') {
+    let hit = null;
+    for (const s of earlyStages) {
+      if (months >= s.start && months <= s.end) { hit = s; break; }
+    }
+    if (!hit) {
+      document.getElementById('snowballOut').innerHTML = `止盈月 ${months} 不在任何早利阶段内`;
+      return;
+    }
+    couponRate = hit.rate * (months / 12);
+    detail = `第 ${months} 月落在 ${hit.start}-${hit.end} 月阶段，年化 ${hit.rate}% × ${months}/12`;
+  } else {
+    let remain = months;
+    let total = 0;
+    let parts = [];
+    for (const s of stages) {
+      if (remain <= 0) break;
+      const use = Math.min(remain, s.months);
+      total += s.rate * (use / 12);
+      parts.push(`${use}个月@${s.rate}%`);
+      remain -= use;
+    }
+    if (remain > 0) {
+      const last = stages[stages.length - 1];
+      total += last.rate * (remain / 12);
+      parts.push(`${remain}个月@${last.rate}%`);
+    }
+    couponRate = total;
+    detail = parts.join(' + ');
+  }
+
+  document.getElementById('snowballOut').innerHTML = `
+    ${koHtml}
+    敲入价格：<span>${kiPrice.toFixed(2)}</span>（比例 ${ki}%）<br>
+    票息收益率：<span>${couponRate.toFixed(2)}%</span><br>
+    <span style="font-weight:400;color:#666;font-size:13px">计算明细：${detail}</span>
+  `;
+}
+
+function calcPhoenix() {
+  const spot = parseFloat(document.getElementById('pSpot').value);
+  const totalMonths = parseInt(document.getElementById('pTotalMonths').value);
+  const ki = parseFloat(document.getElementById('pKi').value);
+  const couponBarrier = parseFloat(document.getElementById('pCouponBarrier').value);
+  const freq = parseInt(document.getElementById('pFreq').value);
+  const periodRate = parseFloat(document.getElementById('pPeriodRate').value);
+  const couponStart = parseInt(document.getElementById('pCouponStart').value);
+  const koStart = parseInt(document.getElementById('pKoStart').value);
+  const koStartRatio = parseFloat(document.getElementById('pKoStartRatio').value);
+  const koStep = parseFloat(document.getElementById('pKoStep').value);
+  const finalDrop = document.getElementById('pFinalDrop').checked;
+  const koLastRatio = finalDrop ? parseFloat(document.getElementById('pKoLastRatio').value) : null;
+  const accumulate = document.getElementById('pAccumulate').checked;
+  const hitPeriods = parseInt(document.getElementById('pHitPeriods').value);
+  const koMonth = parseInt(document.getElementById('pKoMonth').value);
+
+  const baseVals = [spot, totalMonths, ki, couponBarrier, freq, periodRate, couponStart, koStart, koStartRatio, koStep, hitPeriods, koMonth];
+  if (baseVals.some(isNaN) || (finalDrop && isNaN(koLastRatio))) {
+    document.getElementById('phoenixOut').innerHTML = '请填写完整参数';
+    return;
+  }
+  if (koMonth > totalMonths) {
+    document.getElementById('phoenixOut').innerHTML = '止盈月不能超过总期限';
+    return;
+  }
+  if (koMonth < koStart) {
+    document.getElementById('phoenixOut').innerHTML = `止盈月不能早于止盈观察起始月（第 ${koStart} 个月）`;
+    return;
+  }
+
+  const periodList = [];
+  for (let m = couponStart; m <= koMonth; m += freq) {
+    periodList.push(m);
+  }
+  const totalPeriods = periodList.length;
+
+  if (hitPeriods > koMonth) {
+    document.getElementById('phoenixOut').innerHTML = '达标期数不能大于止盈月';
+    return;
+  }
+  if (hitPeriods > totalPeriods) {
+    document.getElementById('phoenixOut').innerHTML = `达标期数不能超过实际派息观察期数（${totalPeriods} 期）`;
+    return;
+  }
+
+  let koRatio;
+  if (finalDrop && koMonth === totalMonths) {
+    koRatio = koLastRatio;
+  } else {
+    koRatio = koStartRatio - koStep * (koMonth - koStart);
+  }
+  const koPrice = spot * koRatio / 100;
+  const couponPrice = spot * couponBarrier / 100;
+  const kiPrice = spot * ki / 100;
+
+  let effectivePeriods = accumulate ? totalPeriods : hitPeriods;
+  if (effectivePeriods < 0) effectivePeriods = 0;
+  const couponTotal = effectivePeriods * periodRate;
+
+  document.getElementById('phoenixOut').innerHTML = `
+    止盈价格：<span>${koPrice.toFixed(2)}</span>（第 ${koMonth} 月止盈比例 ${koRatio.toFixed(2)}%）<br>
+    派息线价格：<span>${couponPrice.toFixed(2)}</span>（比例 ${couponBarrier}%）<br>
+    敲入价格：<span>${kiPrice.toFixed(2)}</span>（比例 ${ki}%，仅期末观察）<br>
+    票息收益率：<span>${couponTotal.toFixed(4)}%</span><br>
+    <span style="font-weight:400;color:#666;font-size:13px">明细：派息观察 ${totalPeriods} 期（每 ${freq} 个月），达标 ${hitPeriods} 期，${accumulate ? '累计补发按全部观察期计' : '不累计仅按达标期计'}，每期 ${periodRate}%</span>
+  `;
+}
+
+renderStages();
+renderEarlyStages();
+renderKoStages();
+toggleStepDown();
+toggleMode();
+switchProduct();
+togglePhoenixFreqHint();
+togglePhoenixFinalDrop();
+</script>
+</body>
+</html>
