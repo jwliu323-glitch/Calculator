@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>结构化产品计算器</title>
+<style>
+  body { font-family: -apple-system, sans-serif; background: #f5f5f7; margin: 0; padding: 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  h2 { font-size: 16px; margin: 0 0 12px; color: #333; }
+  label { display: block; font-size: 13px; color: #666; margin-bottom: 4px; }
+  input, select { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border: 1px solid #ddd; border-radius: 8px; margin-bottom: 12px; background: #fff; }
+  button { width: 100%; padding: 12px; font-size: 16px; background: #007aff; color: #fff; border: none; border-radius: 8px; margin-bottom: 8px; }
+  button.secondary { background: #e5e5ea; color: #333; }
+  .stage-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .stage-row input { margin-bottom: 0; }
+  .result { font-size: 15px; line-height: 1.9; }
+  .result span { font-weight: 600; color: #007aff; }
+  .note { font-size: 12px; color: #999; margin-top: 8px; }
+  .hidden { display: none; }
+  .inline { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .inline input[type=checkbox] { width: auto; margin: 0; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h2>基础参数</h2>
+  <label>初始指数价格</label>
+  <input id="spot" type="number" value="100" step="0.01">
+  <label>持有月数</label>
+  <input id="months" type="number" value="12" step="1">
+  <label>敲入比例（%）</label>
+  <input id="ki" type="number" value="80" step="0.01">
+
+  <div class="inline">
+    <input type="checkbox" id="stepDown" onchange="toggleStepDown()">
+    <label style="margin:0">逐步降敲</label>
+  </div>
+
+  <div id="fixedKoBox">
+    <label>敲出比例（%）</label>
+    <input id="ko" type="number" value="103" step="0.01">
+  </div>
+
+  <div id="stepDownBox" class="hidden">
+    <label>降敲阶段（每段填：月数 + 敲出比例%）</label>
+    <div id="koStageList"></div>
+    <button class="secondary" onclick="addKoStage()">+ 添加降敲阶段</button>
+
+    <button class="secondary" onclick="toggleAutoGen(this)">显示自动生成</button>
+
+    <div id="autoGenBox" class="card hidden" style="margin-top:12px;background:#f9f9fb">
+      <label>自动生成：起始敲出比例（%）</label>
+      <input id="autoStart" type="number" value="103" step="0.01">
+      <label>分段递减（格式：0.5x3, 1x3 表示前3月每月降0.5%，后3月每月降1%；单数字如 2 表示每月固定降2%）</label>
+      <input id="autoStep" type="text" value="0.5x3, 1x3">
+      <label>总月数</label>
+      <input id="autoMonths" type="number" value="6" step="1">
+      <button class="secondary" onclick="autoGenerateKo()">自动生成降敲阶段</button>
+    </div>
+  </div>
+
+  <label>票息模式</label>
+  <select id="mode" onchange="toggleMode()">
+    <option value="single">单一票息</option>
+    <option value="stage">阶段票息（早利/递增）</option>
+  </select>
+
+  <div id="singleBox">
+    <label>年票息利率（%）</label>
+    <input id="couponSingle" type="number" value="16" step="0.01">
+  </div>
+
+  <div id="stageBox" class="hidden">
+    <label>票息阶段（每段填：月数 + 年化利率%）</label>
+    <div id="stageList"></div>
+    <button class="secondary" onclick="addStage()">+ 添加票息阶段</button>
+  </div>
+
+  <button onclick="calc()">计算</button>
+</div>
+
+<div class="card">
+  <h2>结果</h2>
+  <div class="result" id="out">点击「计算」查看结果</div>
+  <div class="note">票息为收益率（%）。敲出价取持有月数所在阶段的敲出比例，敲入价为初始价 × 敲入比例。</div>
+</div>
+
+<script>
+let stages = [{ months: 6, rate: 16 }, { months: 6, rate: 5 }];
+let koStages = [{ months: 6, ko: 103 }, { months: 6, ko: 100 }];
+
+function renderStages() {
+  const box = document.getElementById('stageList');
+  box.innerHTML = '';
+  stages.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'stage-row';
+    row.innerHTML = `
+      <input type="number" placeholder="月数" value="${s.months}" onchange="stages[${i}].months=parseFloat(this.value)">
+      <input type="number" placeholder="年化%" value="${s.rate}" onchange="stages[${i}].rate=parseFloat(this.value)">
+    `;
+    box.appendChild(row);
+  });
+}
+
+function addStage() {
+  stages.push({ months: 6, rate: 5 });
+  renderStages();
+}
+
+function renderKoStages() {
+  const box = document.getElementById('koStageList');
+  box.innerHTML = '';
+  koStages.forEach((s, i) => {
+    const row = document.createElement('div');
+    row.className = 'stage-row';
+    row.innerHTML = `
+      <input type="number" placeholder="月数" value="${s.months}" onchange="koStages[${i}].months=parseFloat(this.value)">
+      <input type="number" placeholder="敲出%" value="${s.ko}" onchange="koStages[${i}].ko=parseFloat(this.value)">
+    `;
+    box.appendChild(row);
+  });
+}
+
+function addKoStage() {
+  const last = koStages[koStages.length - 1];
+  koStages.push({ months: 6, ko: last ? last.ko - 1 : 100 });
+  renderKoStages();
+}
+
+function toggleAutoGen(btn) {
+  const box = document.getElementById('autoGenBox');
+  const hidden = box.classList.toggle('hidden');
+  btn.textContent = hidden ? '显示自动生成' : '隐藏自动生成';
+}
+
+function autoGenerateKo() {
+  const start = parseFloat(document.getElementById('autoStart').value);
+  const stepStr = document.getElementById('autoStep').value.trim();
+  const total = parseInt(document.getElementById('autoMonths').value);
+  if (isNaN(start) || !stepStr || isNaN(total) || total <= 0) {
+    alert('请填写有效的起始比例、分段步长和总月数');
+    return;
+  }
+
+  let steps = [];
+  // 支持 "0.5x3, 1x3" / "0.5*3,1*3" 分段格式
+  if (/[,，xX*×]/.test(stepStr)) {
+    const segments = stepStr.split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    for (const seg of segments) {
+      const m = seg.match(/^([\d.]+)\s*[xX*×]\s*(\d+)$/);
+      if (!m) {
+        alert('分段步长格式不对，示例：0.5x3, 1x3');
+        return;
+      }
+      const stepVal = parseFloat(m[1]);
+      const count = parseInt(m[2]);
+      for (let i = 0; i < count; i++) steps.push(stepVal);
+    }
+  } else {
+    // 单个数字表示每月固定递减
+    const stepVal = parseFloat(stepStr);
+    if (isNaN(stepVal)) {
+      alert('请填写有效的递减幅度，或使用分段格式如 0.5x3, 1x3');
+      return;
+    }
+    for (let i = 0; i < total; i++) steps.push(stepVal);
+  }
+
+  koStages = [];
+  let current = start;
+  for (let i = 0; i < total; i++) {
+    koStages.push({ months: 1, ko: current });
+    current -= steps[i] !== undefined ? steps[i] : (steps[steps.length - 1] || 0);
+  }
+  renderKoStages();
+}
+
+function toggleStepDown() {
+  const on = document.getElementById('stepDown').checked;
+  document.getElementById('fixedKoBox').classList.toggle('hidden', on);
+  document.getElementById('stepDownBox').classList.toggle('hidden', !on);
+}
+
+function toggleMode() {
+  const mode = document.getElementById('mode').value;
+  document.getElementById('singleBox').classList.toggle('hidden', mode !== 'single');
+  document.getElementById('stageBox').classList.toggle('hidden', mode !== 'stage');
+}
+
+function calc() {
+  const spot = parseFloat(document.getElementById('spot').value);
+  const months = parseFloat(document.getElementById('months').value);
+  const ki = parseFloat(document.getElementById('ki').value);
+  const mode = document.getElementById('mode').value;
+  const stepDown = document.getElementById('stepDown').checked;
+
+  if ([spot, months, ki].some(isNaN)) {
+    document.getElementById('out').innerHTML = '请填写完整基础参数';
+    return;
+  }
+
+  const kiPrice = spot * ki / 100;
+
+  let koHtml = '';
+  if (!stepDown) {
+    const ko = parseFloat(document.getElementById('ko').value);
+    if (isNaN(ko)) { document.getElementById('out').innerHTML = '请填写敲出比例'; return; }
+    koHtml = `敲出价格：<span>${(spot * ko / 100).toFixed(2)}</span>（比例 ${ko}%）<br>`;
+  } else {
+    let remain = months;
+    let hit = null;
+    for (const s of koStages) {
+      if (remain <= s.months) { hit = s; break; }
+      remain -= s.months;
+    }
+    if (!hit) hit = koStages[koStages.length - 1];
+    const price = spot * hit.ko / 100;
+    koHtml = `敲出价格：<span>${price.toFixed(2)}</span>（持有 ${months} 个月时比例 ${hit.ko}%）<br>`;
+  }
+
+  let couponRate = 0;
+  let detail = '';
+  if (mode === 'single') {
+    const rate = parseFloat(document.getElementById('couponSingle').value);
+    if (isNaN(rate)) { document.getElementById('out').innerHTML = '请填写年票息利率'; return; }
+    couponRate = rate * (months / 12);
+    detail = `年化 ${rate}% × ${months}/12`;
+  } else {
+    let remain = months;
+    let total = 0;
+    let parts = [];
+    for (const s of stages) {
+      if (remain <= 0) break;
+      const use = Math.min(remain, s.months);
+      total += s.rate * (use / 12);
+      parts.push(`${use}个月@${s.rate}%`);
+      remain -= use;
+    }
+    if (remain > 0) {
+      const last = stages[stages.length - 1];
+      total += last.rate * (remain / 12);
+      parts.push(`${remain}个月@${last.rate}%`);
+    }
+    couponRate = total;
+    detail = parts.join(' + ');
+  }
+
+  document.getElementById('out').innerHTML = `
+    ${koHtml}
+    敲入价格：<span>${kiPrice.toFixed(2)}</span>（比例 ${ki}%）<br>
+    票息收益率：<span>${couponRate.toFixed(2)}%</span><br>
+    <span style="font-weight:400;color:#666;font-size:13px">计算明细：${detail}</span>
+  `;
+}
+
+renderStages();
+renderKoStages();
+toggleStepDown();
+toggleMode();
+</script>
+</body>
+</html>
